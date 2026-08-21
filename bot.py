@@ -1,4 +1,4 @@
-﻿import asyncio
+import asyncio
 import logging
 import os
 
@@ -13,6 +13,7 @@ from aiogram.types import (
     InlineKeyboardMarkup,
     Message,
 )
+from aiohttp import web  # <-- RENDER UCHUN KERAK
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -316,6 +317,13 @@ async def left_member_service_handler(message: Message) -> None:
         await safe_delete(message)
 
 
+# ========================
+# RENDER UCHUN WEB SERVER
+# ========================
+async def handle_ping(request):
+    return web.Response(text="Bot ishlayapti ✅")
+
+
 async def main() -> None:
     if not BOT_TOKEN:
         raise RuntimeError("BOT_TOKEN .env faylida korsatilmagan")
@@ -334,9 +342,21 @@ async def main() -> None:
     )
 
     logger.info("Bot ishga tushdi")
+    
+    # Render uchun kichik veb-serverni ishga tushiramiz
+    app = web.Application()
+    app.router.add_get("/", handle_ping)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    
+    port = int(os.getenv("PORT", 8080))
+    site = web.TCPSite(runner, "0.0.0.0", port)
+    await site.start()
+
     try:
         await dispatcher.start_polling(bot)
     finally:
+        await runner.cleanup()
         await bot.session.close()
 
 
