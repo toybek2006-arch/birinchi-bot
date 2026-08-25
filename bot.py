@@ -1,6 +1,8 @@
 import asyncio
 import logging
 import os
+import sqlite3
+from datetime import datetime
 
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.enums import ChatMemberStatus, ChatType
@@ -25,6 +27,57 @@ logging.basicConfig(
 logger = logging.getLogger("denov_ijara_bot")
 
 # ========================
+# DATABASE FUNCTIONS
+# ========================
+DB_NAME = "foydalanuvchilar.db"
+
+def initialize_database():
+    """
+    Ma'lumotlar bazasiga ulanadi va agar jadval mavjud bo'lmasa, uni yaratadi.
+    """
+    try:
+        connection = sqlite3.connect(DB_NAME)
+        cursor = connection.cursor()
+        
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                telegram_id INTEGER UNIQUE NOT NULL,
+                username TEXT,
+                full_name TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+        ''')
+        
+        connection.commit()
+        connection.close()
+        logger.info("Ma'lumotlar bazasi muvaffaqiyatli sozlandi.")
+    except sqlite3.Error as e:
+        logger.error(f"Baza bilan ishlashda xatolik yuz berdi: {e}")
+
+def save_user(telegram_id, username, full_name):
+    """
+    Foydalanuvchi bazada bo'lmasa qo'shadi, bo'lsa ma'lumotlarini yangilaydi.
+    """
+    try:
+        connection = sqlite3.connect(DB_NAME)
+        cursor = connection.cursor()
+        current_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        
+        cursor.execute('''
+            INSERT INTO users (telegram_id, username, full_name, created_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(telegram_id) DO UPDATE SET
+                username = excluded.username,
+                full_name = excluded.full_name
+        ''', (telegram_id, username, full_name, current_time))
+        
+        connection.commit()
+        connection.close()
+    except sqlite3.Error as e:
+        logger.error(f"Foydalanuvchini saqlashda xatolik: {e}")
+
+# ========================
 # ASOSIY SOZLAMALAR
 # ========================
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
@@ -37,7 +90,7 @@ TELEGRAM_CHANNEL_URL = "https://t.me/maklerdenov"
 INSTAGRAM_URL = "https://www.instagram.com/denov_makler/"
 YOUTUBE_URL = "https://www.youtube.com/@denov_makler"
 MAKLER_PHONE = "+998 94 510 33 32"
-MAKLER_URL = "https://wa.me/998945103332"
+MAKLER_URL = "https://t.me/makler_aloqa"
 
 DELETE_SERVICE_MESSAGES = os.getenv(
     "DELETE_SERVICE_MESSAGES", "true"
@@ -55,20 +108,15 @@ SUBSCRIBED_STATUSES = {
     ChatMemberStatus.MEMBER,
 }
 
-WELCOME_TEXT = (
-    "🔹 Denov ijara uylar\n"
-    "🔹 Uy-joy sohasi reklamalari\n"
-    "🔹 Ijara bolimi bizda uchun\n"
-    "🔹 Ishonchli va arzon uy-joy topish"
-)
-
-
+# ========================
+# KEYBOARDS CONFIGURATION
+# ========================
 def join_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
                 InlineKeyboardButton(
-                    text="🏠 Guruhga qoshilish",
+                    text="🏠 Guruhga qo'shilish",
                     url=GROUP_INVITE_URL,
                 )
             ],
@@ -80,20 +128,19 @@ def join_keyboard() -> InlineKeyboardMarkup:
             ],
             [
                 InlineKeyboardButton(
-                    text="✅ Men guruhga kirdim — tekshirish",
+                    text="✅ Obunani tekshirish",
                     callback_data="check_group_membership",
                 )
             ],
         ]
     )
 
-
 def social_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="Telegram kanal", url=TELEGRAM_CHANNEL_URL)],
-        [InlineKeyboardButton(text="Instagram", url=INSTAGRAM_URL), InlineKeyboardButton(text="YouTube", url=YOUTUBE_URL)],
-        [InlineKeyboardButton(text="Makler bilan boglanish - +998 94 510 33 32", url=MAKLER_URL)],
-        [InlineKeyboardButton(text="Qayta tekshirish", callback_data="check_group_membership")]
+        [InlineKeyboardButton(text="📢 Telegram Kanalimiz", url=TELEGRAM_CHANNEL_URL)],
+        [InlineKeyboardButton(text="📸 Instagram", url=INSTAGRAM_URL), InlineKeyboardButton(text="▶️ YouTube", url=YOUTUBE_URL)],
+        [InlineKeyboardButton(text="📞 Makler bilan bog'lanish", url=MAKLER_URL)],
+        [InlineKeyboardButton(text="🔄 Qayta tekshirish", callback_data="check_group_membership")]
     ])
 
 def setup_keyboard() -> InlineKeyboardMarkup:
@@ -101,7 +148,7 @@ def setup_keyboard() -> InlineKeyboardMarkup:
         inline_keyboard=[
             [
                 InlineKeyboardButton(
-                    text="🏠 Guruhga qoshilish",
+                    text="🏠 Guruhga qo'shilish",
                     url=GROUP_INVITE_URL,
                 )
             ],
@@ -114,17 +161,14 @@ def setup_keyboard() -> InlineKeyboardMarkup:
         ]
     )
 
-
 def group_id_is_configured() -> bool:
     return bool(REQUIRED_GROUP_ID)
-
 
 def is_admin_member(member: object) -> bool:
     return getattr(member, "status", None) in {
         ChatMemberStatus.CREATOR,
         ChatMemberStatus.ADMINISTRATOR,
     }
-
 
 def open_permissions() -> ChatPermissions:
     return ChatPermissions(
@@ -142,7 +186,6 @@ def open_permissions() -> ChatPermissions:
         can_manage_topics=True,
     )
 
-
 async def is_group_member(bot: Bot, user_id: int) -> bool:
     if not group_id_is_configured():
         return False
@@ -153,7 +196,7 @@ async def is_group_member(bot: Bot, user_id: int) -> bool:
             user_id=user_id,
         )
     except Exception as error:
-        logger.warning("Guruh azoligini tekshirishda xato: %s", error)
+        logger.warning("Guruh a'zoligini tekshirishda xato: %s", error)
         return False
 
     if member.status in SUBSCRIBED_STATUSES:
@@ -163,7 +206,6 @@ async def is_group_member(bot: Bot, user_id: int) -> bool:
         member.status == ChatMemberStatus.RESTRICTED
         and bool(getattr(member, "is_member", False))
     )
-
 
 async def restrict_new_member(bot: Bot, chat_id: int, user_id: int) -> None:
     if not REQUIRE_CHECK_BEFORE_WRITING:
@@ -175,8 +217,7 @@ async def restrict_new_member(bot: Bot, chat_id: int, user_id: int) -> None:
             permissions=ChatPermissions(can_send_messages=False),
         )
     except Exception as error:
-        logger.warning("Yangi azoni cheklab bolmadi: %s", error)
-
+        logger.warning("Yangi a'zoni cheklab bo'lmadi: %s", error)
 
 async def allow_member_to_write(bot: Bot, user_id: int) -> None:
     if not REQUIRE_CHECK_BEFORE_WRITING:
@@ -188,55 +229,83 @@ async def allow_member_to_write(bot: Bot, user_id: int) -> None:
             permissions=open_permissions(),
         )
     except Exception as error:
-        logger.warning("Azoga yozish huquqini ochib bolmadi: %s", error)
-
+        logger.warning("A'zoga yozish huquqini ochib bo'lmadi: %s", error)
 
 async def safe_delete(message: Message) -> None:
     try:
         await message.delete()
     except Exception as error:
         logger.warning(
-            "Xizmat xabarini ochirib bolmadi: chat=%s message=%s error=%s",
+            "Xizmat xabarini o'chirib bo'lmadi: chat=%s message=%s error=%s",
             message.chat.id,
             message.message_id,
             error,
         )
 
-
-async def send_approved_content(bot: Bot, chat_id: int) -> None:
-    text = (
-        "✅ Guruhga obuna tasdiqlandi!\n\n"
-        "Yangiliklar va elonlardan xabardor bolib turing.\n\n"
-        f"{WELCOME_TEXT}\n\n"
-        "📲 Bizni ijtimoiy tarmoqlarda kuzatib boring:"
+# ========================
+# APPROVED CONTENT & TEXTS
+# ========================
+async def send_approved_content(message_or_callback, bot: Bot, chat_id: int, edit_mode: bool = False) -> None:
+    success_text = (
+        "✅ **Tabriklaymiz, a'zoligingiz muvaffaqiyatli tasdiqlandi!**\n\n"
+        "«**Denov Ijara Uylar**» rasmiy platformasiga xush kelibsiz. Biz sizga Denov shahri bo'ylab eng sara, arzon va xavfsiz uy-joylarni topishda ko'maklashamiz.\n\n"
+        "🌐 **Bizning rasmiy axborot manbalarimiz:**\n"
+        "• 📢 [Telegram Kanalimiz](https://t.me/maklerdenov) — *Kunlik yangi va qaynoq e'lonlar oqimi.*\n"
+        "• 📸 [Instagram Sahifamiz](https://www.instagram.com/denov_makler/) — *Uylarning video-obzorlari va interyerlar.*\n"
+        "• ▶️ [YouTube Kanalimiz](https://www.youtube.com/@denov_makler) — *Uy tanlash bo'yicha foydali videolar.*\n\n"
+        "📞 **Tezkor bog'lanish va buyurtmalar:**\n"
+        "• [Makler bilan to'g'ridan-to'g'ri bog'lanish](https://t.me/makler_aloqa) (Tel: +998 94 510 33 32)"
     )
+    
+    if edit_mode and hasattr(message_or_callback, "edit_text"):
+        try:
+            await message_or_callback.edit_text(
+                success_text,
+                reply_markup=social_keyboard(),
+                parse_mode="Markdown",
+                disable_web_page_preview=True
+            )
+            return
+        except Exception:
+            pass
+
     await bot.send_message(
         chat_id=chat_id,
-        text=text,
+        text=success_text,
         reply_markup=social_keyboard(),
+        parse_mode="Markdown",
+        disable_web_page_preview=True,
     )
 
-
+# ========================
+# ROUTERS & HANDLERS
+# ========================
 @router.message(CommandStart(), F.chat.type == ChatType.PRIVATE)
 async def start_handler(message: Message, bot: Bot) -> None:
+    user = message.from_user
+    # Bazaga foydalanuvchini saqlash (SQL database integration)
+    save_user(user.id, user.username, user.full_name)
+    logger.info(f"Foydalanuvchi bazaga yozildi: {user.id} ({user.full_name})")
+
     if not group_id_is_configured():
         await message.answer(
-            "Bot hali tuliq sozlanmagan. Administrator guruh ID sini .env fayliga kiritishi kerak.",
+            "Bot hali to'liq sozlanmagan. Administrator guruh ID sini .env fayliga kiritishi kerak.",
             reply_markup=setup_keyboard(),
         )
         return
 
-    if await is_group_member(bot, message.from_user.id):
-        await send_approved_content(bot, message.chat.id)
+    if await is_group_member(bot, user.id):
+        await send_approved_content(message, bot, message.chat.id, edit_mode=False)
         return
 
-    await message.answer(
-        "Assalomu alaykum! 🏡 Denov ijara uylar botiga xush kelibsiz.\n\n"
-        "Yangiliklar va elonlarni olish uchun avval guruhga qoshiling.\n"
-        "Guruhga kirgach, botga qayting va tekshirish tugmasini bosing.",
-        reply_markup=join_keyboard(),
+    # 1-variantdagi obuna talab qiluvchi salomlashish matni
+    welcome_text = (
+        f"Assalomu alaykum, **{user.full_name}**! 🏡\n\n"
+        f"«**Denov Ijara Uylar**» rasmiy axborot markaziga xush kelibsiz. Biz sizga Denov shahri bo'ylab eng sara, xavfsiz va hamyonbop uy-joylarni topishda yaqindan ko'maklashamiz.\n\n"
+        f"⚠️ *Botning barcha imkoniyatlari, kunlik e'lonlar va qaynoq variantlardan foydalanish uchun avval rasmiy guruhimizga a'zo bo'lishingiz kerak.*\n\n"
+        f"👇 *Iltimos, davom etish uchun quyidagi tugmani bosing:*"
     )
-
+    await message.answer(welcome_text, reply_markup=join_keyboard(), parse_mode="Markdown")
 
 @router.callback_query(F.data == "check_group_membership")
 async def check_membership_handler(callback: CallbackQuery, bot: Bot) -> None:
@@ -250,32 +319,24 @@ async def check_membership_handler(callback: CallbackQuery, bot: Bot) -> None:
     if await is_group_member(bot, callback.from_user.id):
         await allow_member_to_write(bot, callback.from_user.id)
         await callback.answer("✅ Obuna tasdiqlandi!")
-        if callback.message:
-            try:
-                await callback.message.edit_text(
-                    "✅ Obuna tasdiqlandi! Malumotlar tayyorlanmoqda..."
-                )
-            except Exception:
-                pass
-        await send_approved_content(bot, callback.from_user.id)
+        # Edit text orqali chatni to'ldirib yubormasdan yangilash
+        await send_approved_content(callback.message, bot, callback.from_user.id, edit_mode=True)
     else:
         await callback.answer(
-            "Avval guruhga kiring, keyin shu tugmani yana bosing.",
+            "❌ Siz hali guruhga to'liq qo'shilmadingiz yoki tekshiruvdan o'ta olmadingiz. Iltimos, avval guruhga a'zo bo'ling!",
             show_alert=True,
         )
-
 
 @router.message(Command("check"), F.chat.type == ChatType.PRIVATE)
 async def check_command_handler(message: Message, bot: Bot) -> None:
     if await is_group_member(bot, message.from_user.id):
         await allow_member_to_write(bot, message.from_user.id)
-        await send_approved_content(bot, message.chat.id)
+        await send_approved_content(message, bot, message.chat.id, edit_mode=False)
     else:
         await message.answer(
-            "Siz hali guruhga azo bolmagansiz.",
+            "Siz hali guruhga a'zo bo'lmagansiz.",
             reply_markup=join_keyboard(),
         )
-
 
 @router.message(Command("id"))
 async def chat_id_handler(message: Message) -> None:
@@ -283,7 +344,6 @@ async def chat_id_handler(message: Message) -> None:
         f"Bu chat ID: `{message.chat.id}`",
         parse_mode="Markdown",
     )
-
 
 @router.message(F.new_chat_members)
 async def new_member_service_handler(message: Message, bot: Bot) -> None:
@@ -306,16 +366,14 @@ async def new_member_service_handler(message: Message, bot: Bot) -> None:
             if is_admin_member(current):
                 continue
         except Exception as error:
-            logger.warning("Yangi azoni tekshirishda xato: %s", error)
+            logger.warning("Yangi a'zoni tekshirishda xato: %s", error)
             continue
         await restrict_new_member(bot, message.chat.id, member.id)
-
 
 @router.message(F.left_chat_member)
 async def left_member_service_handler(message: Message) -> None:
     if DELETE_SERVICE_MESSAGES:
         await safe_delete(message)
-
 
 # ========================
 # RENDER UCHUN WEB SERVER
@@ -323,10 +381,12 @@ async def left_member_service_handler(message: Message) -> None:
 async def handle_ping(request):
     return web.Response(text="Bot ishlayapti ✅")
 
-
 async def main() -> None:
     if not BOT_TOKEN:
-        raise RuntimeError("BOT_TOKEN .env faylida korsatilmagan")
+        raise RuntimeError("BOT_TOKEN .env faylida ko'rsatilmagan")
+
+    # Bot ishga tushganda ma'lumotlar bazasini yaratish
+    initialize_database()
 
     bot = Bot(token=BOT_TOKEN)
     dispatcher = Dispatcher()
@@ -336,14 +396,13 @@ async def main() -> None:
     await bot.set_my_commands(
         [
             BotCommand(command="start", description="Botni boshlash"),
-            BotCommand(command="check", description="Azolikni tekshirish"),
-            BotCommand(command="id", description="Chat ID ni korsatish"),
+            BotCommand(command="check", description="A'zolikni tekshirish"),
+            BotCommand(command="id", description="Chat ID ni ko'rsatish"),
         ]
     )
 
-    logger.info("Bot ishga tushdi")
+    logger.info("Denov Ijara Boti muvaffaqiyatli ishga tushdi.")
     
-    # Render uchun kichik veb-serverni ishga tushiramiz
     app = web.Application()
     app.router.add_get("/", handle_ping)
     runner = web.AppRunner(app)
@@ -358,7 +417,6 @@ async def main() -> None:
     finally:
         await runner.cleanup()
         await bot.session.close()
-
 
 if __name__ == "__main__":
     asyncio.run(main())
